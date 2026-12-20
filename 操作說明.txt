@@ -1,0 +1,32 @@
+V5｜VIX 理財研究室（課堂研究版）
+====================================
+
+使用順序
+1. 財務小問卷：以虛構收入、支出、年數及財務目標，顯示收支差額。
+2. 市場情境：選擇假設市場或系統自動判斷；說明 A、B、C 的研究差異。
+3. 歷史比較：預設同規劃年數的歷史區間，亦可切換完整期間與危機事件。
+   只顯示累積報酬、最大回撤及兩張圖；進階績效可展開。
+4. 研究資料：檢視與下載交易紀錄、原始資料、回測、敏感度、樣本外分析。
+
+部署至原本 GitHub/Streamlit
+- 原本入口是 app_v4_2.py，保留同檔名。
+- 本壓縮檔解壓縮後，將 app_v4_2.py 替換 GitHub 同名檔案。
+- 將 .streamlit/config.toml 替換原本主題設定，連同 data/、四個研究 .py、
+  requirements.txt、既有 results/ 與 out_of_sample_results/ 放在相同儲存庫根目錄。
+- GitHub commit 後，Streamlit Cloud 通常會重新部署，無須更改入口及網址。
+- 不要上傳虛擬環境、帳號密碼或個人資料。研究目錄中的程式與保存行情是課堂用。
+
+本機執行（從解壓縮資料夾開啟終端機）
+python -m pip install -r requirements.txt
+python -m streamlit run app_v4_2.py
+
+重現研究（請於備份目錄執行，因為程式會覆寫研究結果）
+python backtest.py
+python crisis_analysis.py
+python sensitivity_analysis.py
+python out_of_sample.py
+
+已驗證：原始 backtest.py 使用保存之 raw_historical_data.csv 重算，
+4,529 個交易日的 A/B/C 淨值和原始結果完全一致，績效表在浮點精度內相同。
+此版網頁僅顯示歷史資料和虛構財務案例；不進行個人投資配置或交易。
+所選區間是截取既有歷史淨值重新定基，不是另行重新建倉回測。

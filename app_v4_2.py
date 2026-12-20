@@ -1,250 +1,265 @@
 # -*- coding: utf-8 -*-
-# VIX 智慧理財機器人 V4.0｜期末專題
-# 本程式只讀取既有回測結果，不執行交易或修改研究資料。
-# 執行方式：python -m streamlit run app.py
-
+"""V5｜財務教育與歷史策略研究。不是個人投資推薦或交易服務。"""
 from pathlib import Path
-import streamlit as st
+import hashlib
+import json
 import pandas as pd
 import numpy as np
+import streamlit as st
 import plotly.express as px
-import plotly.graph_objects as go
 import yfinance as yf
 
-# =======================================================
-# 一、網頁設定與研究檔案路徑
-# =======================================================
-st.set_page_config(page_title='VIX RoboAdvisor V4.0', page_icon='📊', layout='wide', initial_sidebar_state='expanded')
 BASE = Path(__file__).resolve().parent
-R = BASE / 'results'
-S = R / 'sensitivity_analysis'
-O = BASE / 'out_of_sample_results'
-C = R / 'crisis_analysis'
-COLORS = ['#60a5fa', '#2dd4bf', '#fbbf24', '#c084fc', '#fb7185', '#94a3b8', '#38bdf8']
-st.markdown('<style>\n.stApp {background:#101b2d;color:#e2e8f0} [data-testid="stSidebar"] {background:#19283e} [data-testid="stMetric"] {background:#19283e;padding:18px;border-radius:12px;border:1px solid #34445c} h1,h2,h3,p,label,[data-testid="stMetricValue"],[data-testid="stMetricLabel"] {color:#e2e8f0!important} [data-testid="stSidebar"] span {color:#e2e8f0} .stCaption p {color:#aabbd0!important}\n[data-testid="stSidebar"] [role="radiogroup"] label, [data-testid="stSidebar"] [role="radiogroup"] label p {color:#f1f5f9!important} [data-testid="stSidebarCollapsedControl"] svg, [data-testid="stSidebarCollapseButton"] svg {color:#e2e8f0!important;fill:currentColor!important}</style>', unsafe_allow_html=True)
+R = BASE / "results"
+NAMES = {"A":"A｜買入持有", "B":"B｜固定配置", "C":"C｜動態配置"}
+COLORS = ["#356BA2", "#BA8447", "#22846B"]
+LEVELS = ["市場較平穩","一般波動","高度波動","極高波動"]
+STEPS = ["1. 財務小問卷", "2. 市場情境", "3. 歷史比較與結果", "4. 研究資料"]
 
-
-# =======================================================
-# 二、資料讀取與快取
-# =======================================================
-@st.cache_data
-def read(path):
-    return pd.read_csv(path)
+st.set_page_config(page_title="VIX 理財研究室", layout="wide", page_icon="📊")
+st.markdown("""<style>
+[data-testid="stMetric"] {border:1px solid rgba(120,140,145,.35);border-radius:14px;padding:16px}
+.block-container {max-width:1100px;padding-top:2.2rem}
+.stDownloadButton button,.stButton button {border-radius:10px}
+</style>""",unsafe_allow_html=True)
 
 @st.cache_data
-def nav_read(path):
-    return pd.read_csv(path, index_col=0, parse_dates=True).sort_index()
+def csv(path, **kwargs):
+    return pd.read_csv(path, **kwargs)
 
 @st.cache_data(ttl=3600)
-def live():
+def latest_vix():
     try:
-        x = yf.Ticker('^VIX').history(period='1mo', timeout=10)['Close'].dropna()
-        return x if not x.empty else None
+        x = yf.Ticker("^VIX").history(period="1mo",timeout=8)["Close"].dropna()
+        if len(x):
+            return float(x.iloc[-1]), str(x.index[-1].date())
     except Exception:
+        pass
+    return None
+
+def historical_vix():
+    p=BASE/"data"/"historical_data.csv"
+    if not p.exists():
         return None
+    x=csv(p).dropna(subset=["VIX"]).iloc[-1]
+    return float(x["VIX"]), str(x["Date"])
 
-
-# =======================================================
-# 三、統一圖表樣式
-# =======================================================
-def chart(fig, key):
-    fig.update_layout(template='plotly_dark', paper_bgcolor='#19283e', plot_bgcolor='#19283e', font_color='#e2e8f0', margin=dict(l=25, r=25, t=55, b=35), legend_title_text='')
-    fig.update_layout(title_font_color='#f1f5f9', legend=dict(font=dict(color='#e2e8f0')), font=dict(color='#e2e8f0'))
-    fig.update_xaxes(tickfont_color='#cbd5e1', title_font_color='#cbd5e1', gridcolor='#34445c', zerolinecolor='#64748b')
-    fig.update_yaxes(tickfont_color='#cbd5e1', title_font_color='#cbd5e1', gridcolor='#34445c', zerolinecolor='#64748b')
-    st.plotly_chart(fig, width="stretch", theme=None, key=key)
-
-
-# =======================================================
-# 四、表格格式與下載
-# =======================================================
-def table(df):
-    """將原始研究資料轉成中文表格，並提供未修改的 CSV。"""
-    original = df.copy()
-    df = df.copy()
-    for c in ['Total_return', 'CAGR', 'Annual_volatility', 'Max_drawdown']:
-        if c in df:
-            df[c] = df[c].map(lambda x: f'{x:.2%}')
-    for c in ['Sharpe_rf_0', 'Final_value', 'Total_fees', 'Total_Return_Pct', 'Max_Drawdown_Pct', 'Annual_Volatility_Pct', 'Average_VIX', 'Maximum_VIX']:
-        if c in df:
-            df[c] = df[c].round(4 if c == 'Sharpe_rf_0' else 2)
-    st.dataframe(df.rename(columns={'Unnamed: 0': '策略', 'Total_return': '累積報酬率', 'CAGR': '年化報酬率', 'Annual_volatility': '年化波動率', 'Sharpe_rf_0': '夏普比率', 'Max_drawdown': '最大回撤', 'Final_value': '期末價值（美元）', 'Total_fees': '手續費（美元）', 'Trades': '交易筆數', 'Model': '模型', 'Threshold_1': '第一門檻', 'Threshold_2': '第二門檻', 'Threshold_3': '第三門檻', 'Crisis': '危機情境', 'Strategy': '策略', 'Start': '開始日期', 'End': '結束日期', 'Total_Return_Pct': '累積報酬率 (%)', 'Max_Drawdown_Pct': '最大回撤 (%)', 'Annual_Volatility_Pct': '年化波動率 (%)', 'Average_VIX': '平均 VIX', 'Maximum_VIX': '最高 VIX'}), hide_index=True, width="stretch")
-    st.download_button('下載原始表格 CSV', original.to_csv(index=False).encode('utf-8-sig'), file_name='research_table.csv', mime='text/csv', key=f'download_{page}_{table.counter}')
-    table.counter += 1
-table.counter = 0
-
-
-# =======================================================
-# 五、原始圖檔展示
-# =======================================================
-def images(folder, pattern):
-    paths = sorted((p for p in folder.glob(pattern.rsplit('.', 1)[0] + '.*') if p.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}))
-    if not paths:
-        st.caption('目前沒有找到原始圖檔，仍可查看上方互動圖表。')
-    for i in range(0, len(paths), 2):
-        for col, p in zip(st.columns(2), paths[i:i + 2]):
-            col.image(str(p), caption=p.stem, width="stretch")
-
-# =======================================================
-# 六、模型門檻與側邊欄
-# =======================================================
-models = {'M1': (10, 20, 30), 'M2': (12, 22, 32), 'M3': (15, 25, 35), 'M4': (18, 28, 38), 'M5': (20, 30, 40)}
-weights = [[80, 15, 5], [60, 30, 10], [40, 40, 20], [20, 50, 30]]
-levels = ['低度風險', '中度風險', '高度風險', '極高風險']
-st.sidebar.title('VIX RoboAdvisor V4.0')
-page = st.sidebar.radio('功能導覽', ['首頁總覽','市場風險監測','投資組合建立','歷史回測','投資報酬分析','綜合分析報告','進階研究專區'])
-# Permanent session keys keep settings when navigating between pages.
-for k,v in dict(mode='系統自動判斷',manual='選擇風險等級',risk=1,vix=20.0,capital=10000.0,period='完整期間',dates=None).items():
-    st.session_state.setdefault(k,v)
-s = st.session_state
-def persist(k):
-    s[k]=s['_'+k]
-def control(fn,k,*args,**kwargs):
-    s['_'+k]=s[k]
-    return fn(*args,key='_'+k,on_change=persist,args=(k,),**kwargs)
-labels={'A':'A｜買入持有','B':'B｜固定配置','C':'C｜動態配置'}
-assets=['股票 SPY','債券 IEF','黃金 GLD']
-st.title('VIX 智慧理財機器人')
-st.caption('學術研究與金融教育用途｜非個人化投資建議')
-
-def scenario():
-    if s.mode=='系統自動判斷':
-        x=live()
-        if x is None: return None,None,'行情暫時無法取得'
-        v=float(x.iloc[-1]); return sum(v>=i for i in models['M3']),v,str(x.index[-1].date())
-    if s.manual=='選擇風險等級': return s.risk,None,'手動假設情境'
-    return sum(s.vix>=i for i in models['M3']),s.vix,'手動假設 VIX'
-
-def allocation_table():
-    level,v,source=scenario()
-    w={'A':[100,0,0],'B':[60,30,10]}
-    if level is not None: w['C']=weights[level]
-    return level,v,source,w
+def window(nav, years, event):
+    if event=="完整研究期間":
+        return nav
+    if event=="與規劃年數相同的歷史區間":
+        return nav.loc[nav.index[-1]-pd.DateOffset(years=int(years)):]
+    periods={"2008 金融海嘯":("2008-01-02","2009-06-30"),
+             "2020 新冠疫情":("2020-02-01","2020-06-30"),
+             "2022 升息環境":("2022-01-01","2022-12-31")}
+    return nav.loc[slice(*periods[event])]
 
 def metrics(z):
-    r=z.pct_change().dropna(); ratio=z.iloc[-1]/z.iloc[0]; days=(z.index[-1]-z.index[0]).days
-    return pd.DataFrame({'Total_return':ratio-1,'CAGR':ratio**(365.25/days)-1,'Annual_volatility':r.std()*np.sqrt(252),'Sharpe_rf_0':r.mean()/r.std().replace(0,np.nan)*np.sqrt(252),'Max_drawdown':(z/z.cummax()-1).min(),'Final_value':ratio*s.capital,'Profit':(ratio-1)*s.capital})
+    r=z.pct_change().dropna()
+    ratio=z.iloc[-1]/z.iloc[0]
+    dd=z/z.cummax()-1
+    days=(z.index[-1]-z.index[0]).days
+    return pd.DataFrame({"累積報酬率":ratio-1,"年化報酬率":ratio**(365.25/days)-1,
+        "最大回撤":dd.min(),"年化波動率":r.std()*np.sqrt(252),
+        "夏普比率":r.mean()/r.std().replace(0,np.nan)*np.sqrt(252)})
 
-def history():
-    n=nav_read(R/'portfolio_values.csv')[list('ABC')]
-    crises=read(C/'crisis_performance.csv')
-    names={'2008 金融海嘯':'2008_Financial_Crisis','2020 新冠疫情':'2020_COVID19','2022 升息環境':'2022_Rate_Hikes'}
-    if s.period in names:
-        d=crises[crises.Crisis==names[s.period]].iloc[0]; return n.loc[d.Start:d.End]
-    if s.period=='自訂期間' and s.dates and len(s.dates)==2: return n.loc[str(s.dates[0]):str(s.dates[1])]
-    return n
+def format_metrics(m):
+    out=m.copy()
+    for c in out.columns:
+        out[c]=out[c].map(lambda v: f"{v:.2f}" if c=="夏普比率" else f"{v:.2%}")
+    return out.rename(index=NAMES)
 
-def report_metrics(z):
-    if len(z)<2: st.warning('請選擇至少兩個交易日。'); st.stop()
-    m=metrics(z)
-    st.caption(f'觀察期間：{z.index[0].date()} 至 {z.index[-1].date()}｜假設資金 US$ {s.capital:,.2f}')
-    for col,k in zip(st.columns(3),list('ABC')):
-        a=m.loc[k]; col.subheader(labels[k]); col.metric('歷史期末資產',f'US$ {a.Final_value:,.2f}'); col.metric('累積報酬率',f'{a.Total_return:.2%}'); col.metric('年化報酬率',f'{a.CAGR:.2%}'); col.metric('歷史損益',f'US$ {a.Profit:,.2f}'); col.metric('最大回撤',f'{a.Max_drawdown:.2%}')
-    table(m.rename_axis('Strategy').reset_index().drop(columns='Profit'))
-    st.caption('既有歷史淨值按所選期間與資金等比例換算，不是重新建倉回測；不代表未來報酬。')
-    return m
+def download(p, title, key):
+    if p.is_file():
+        st.download_button(title,p.read_bytes(),p.name,key=key)
+    else:
+        st.caption("此研究附件未上傳："+p.name)
+
+def go(n):
+    st.session_state["step"]=n
+
+def next_button(n, label):
+    st.button(label, type="primary",on_click=go,args=(n,))
+
+def profile():
+    s=st.session_state
+    return s.income,s.expense,s.years,s.goal
+
+def scenario():
+    s=st.session_state
+    if s.mode=="系統自動判斷":
+        x=latest_vix()
+        source="最新可取得的收盤資料"
+        if x is None:
+            x=historical_vix()
+            source="歷史備援資料（非即時行情）"
+        if x is None:
+            return None,None,"行情無法取得，請改用假設市場情境"
+        value,date=x
+        return sum(value>=t for t in [15,25,35]),value,f"{source}｜{date}"
+    return LEVELS.index(s.level),None,"手動假設情境"
+
+def chart(fig,key):
+    fig.update_layout(template="plotly_white",paper_bgcolor="#ffffff",plot_bgcolor="#ffffff",
+        font_color="#182d39",legend_title_text="",margin=dict(l=15,r=15,t=30,b=20))
+    st.plotly_chart(fig,key=key,width="stretch",theme=None)
+
+s=st.session_state
+for k,v in {"step":0,"income":40000,"expense":25000,"years":5,"goal":"了解理財知識",
+            "mode":"手動假設情境","level":"一般波動","event":"與規劃年數相同的歷史區間"}.items():
+    s.setdefault(k,v)
+# Widget state is copied to permanent keys so navigation never drops answers.
+def persist(k):
+    s[k]=s["widget_"+k]
+def field(fn,k,*args,**kwargs):
+    s["widget_"+k]=s[k]
+    return fn(*args,key="widget_"+k,on_change=persist,args=(k,),**kwargs)
+
+with st.sidebar:
+    st.title("VIX 理財研究室")
+    st.caption("期末專題｜學習模式")
+    for i,label in enumerate(STEPS):
+        st.button(label,key=f"nav_{i}",type="primary" if s.step==i else "secondary",
+                  on_click=go,args=(i,),width="stretch")
+    st.divider()
+    st.caption("所有金額為課堂假設。系統不提供個人投資推薦，不連結交易帳戶。")
+
+st.progress((s.step+1)/4)
+st.caption(f"步驟 {s.step+1} / 4")
 
 try:
-    if page=='首頁總覽':
-        st.header('從市場風險到投資報酬')
-        st.write('依序了解市場風險、比較三種投資組合、查看歷史回測，最後閱讀綜合分析。')
-        st.info('一般使用者不必輸入 VIX 或理解模型門檻。預設由系統取得行情並分類。')
-        st.write('A：股票買入持有；B：固定分散配置；C：VIX 動態配置。')
-        with st.expander('研究方法'):
-            st.write('原始回測初始資金 10,000 美元，交易費率 0.1%；B、C 每月第一交易日再平衡，首次建倉為第二個樣本交易日；使用前一交易日 VIX，股息於除息日計入現金。')
-    elif page=='市場風險監測':
-        st.header('市場風險監測')
-        control(st.radio,'mode','判斷方式',['系統自動判斷','手動設定市場情境'])
-        if s.mode!='系統自動判斷':
-            control(st.radio,'manual','手動方式',['選擇風險等級','輸入假設 VIX'])
-            if s.manual=='選擇風險等級': control(st.selectbox,'risk','假設市場風險',list(range(4)),format_func=lambda i:levels[i])
-            else: control(st.slider,'vix','假設 VIX',0.0,100.0,step=0.25)
-        else:
-            if st.button('更新行情'): live.clear()
-        level,v,source=scenario()
-        if level is None: st.warning('行情無法取得，可改用手動假設情境。')
-        else:
-            st.metric('市場風險等級',levels[level]); st.caption(source)
-            if v is not None: st.metric('VIX',f'{v:.2f}')
-            st.write(['市場預期波動相對低，仍可能下跌。','市場存在一定程度的不確定性。','市場預期波動明顯增加。','市場預期波動非常大。'][level])
-        if s.mode=='系統自動判斷':
-            x=live()
-            if x is not None: chart(px.line(x=x.index,y=x.values,title='近期 VIX 走勢',labels={'x':'日期','y':'VIX'}), key='market_vix')
-        st.caption('VIX 衡量未來約 30 天預期波動，不預測漲跌。M3 門檻為研究設定 15／25／35，並非個人風險承受度。')
-    elif page=='投資組合建立':
-        st.header('三種投資組合比較')
-        control(st.number_input,'capital','假設資金（美元）',min_value=1.0,step=100.0)
-        level,v,source,w=allocation_table()
-        st.caption(source+'｜'+(levels[level] if level is not None else 'C 暫無市場情境'))
-        for col,(k,ww) in zip(st.columns(3),w.items()):
-            with col:
-                st.subheader(labels[k]); d=pd.DataFrame({'資產':assets,'比例':ww,'金額（美元）':np.array(ww)*s.capital/100})
-                chart(px.pie(d,names='資產',values='比例',hole=.55,color_discrete_sequence=COLORS), key=f'allocation_{k}'); st.dataframe(d,hide_index=True)
-        st.caption('模型目標權重，未扣除建倉費用，非實際持倉或投資指示。')
-    elif page=='歷史回測':
-        st.header('歷史回測與危機分析')
-        n=nav_read(R/'portfolio_values.csv')
-        control(st.selectbox,'period','觀察期間',['完整期間','2008 金融海嘯','2020 新冠疫情','2022 升息環境','自訂期間'])
-        if s.period=='自訂期間':
-            if s.dates is None: s.dates=(n.index.min().date(),n.index.max().date())
-            control(st.date_input,'dates','起訖日期',min_value=n.index.min().date(),max_value=n.index.max().date())
-            if len(s.dates)!=2: st.stop()
-        z=history(); m=report_metrics(z)
-        for d,title in [(z/z.iloc[0]*s.capital,'歷史資產價值（美元）'),(z/z.cummax()-1,'區間回撤走勢')]:
-            fig=px.line(d,title=title,color_discrete_sequence=COLORS); chart(fig, key=f'history_{title}')
-        st.download_button('下載區間淨值 CSV',z.to_csv().encode('utf-8-sig'),'historical_nav.csv')
-        if s.period not in ['完整期間','自訂期間']:
-            key={'2008 金融海嘯':'2008_Financial_Crisis','2020 新冠疫情':'2020_COVID19','2022 升息環境':'2022_Rate_Hikes'}[s.period]
-            table(read(C/'crisis_performance.csv').query('Crisis == @key')); images(C,key+'*.png')
-    elif page=='投資報酬分析':
-        st.header('投資報酬分析')
-        control(st.number_input,'capital','假設資金（美元）',min_value=1.0,step=100.0)
-        m=report_metrics(history())
-        chart(px.bar(m.reset_index(),x='index',y='Total_return',title='累積報酬率').update_yaxes(tickformat='.0%'), key='return_bar')
-        with st.expander('未來資產情境試算（非預測）'):
-            years=st.slider('假設年數',1,30,5); rate=st.slider('假設年化報酬率 (%)',-20.0,20.0,0.0,.5)
-            st.metric('假設期末資產',f'US$ {s.capital*(1+rate/100)**years:,.2f}'); st.caption('單純複利試算，未計稅費與波動。')
-    elif page=='綜合分析報告':
-        st.header('綜合分析報告')
-        level,v,source,w=allocation_table(); z=history(); m=report_metrics(z)
-        text=f'市場情境：{levels[level] if level is not None else "未取得"}（{source}）\n假設資金：US$ {s.capital:,.2f}\n觀察期間：{z.index[0].date()} 至 {z.index[-1].date()}\n'
-        for k,ww in w.items(): text+=f'{labels[k]} 目標比例（股票／債券／黃金）：{ww}\n'
-        for k,a in m.iterrows(): text+=f'{labels[k]}：累積報酬 {a.Total_return:.2%}，年化報酬 {a.CAGR:.2%}，最大回撤 {a.Max_drawdown:.2%}，期末 US$ {a.Final_value:,.2f}\n'
-        text+=f'所選期間累積報酬最高：{m.Total_return.idxmax()}；最大回撤最接近零：{m.Max_drawdown.idxmax()}。兩者不一定相同。\n歷史績效不代表未來；手動市場情境不改變既有回測。'
-        st.text(text); st.download_button('下載分析報告',text.encode('utf-8-sig'),'analysis_report.txt','text/plain')
-    else:
-        st.header('模型穩健性驗證')
-        a, b = st.tabs(['敏感度分析', '樣本外驗證'])
+    if s.step==0:
+        st.title("先認識你的財務情境")
+        st.write("使用虛構案例填寫 4 個簡單問題，了解收支及規劃時間。")
+        a,b=st.columns(2)
         with a:
-            st.subheader('五組 VIX 門檻比較')
-            d = read(S / 'sensitivity_performance.csv')
-            table(d)
-            st.write('全樣本結果中，較高門檻伴隨較高年化報酬及波動率；M1 的夏普比率最高。這不代表未來仍有相同排名。')
-            fig = px.scatter(d, x='Annual_volatility', y='CAGR', text='Model', color='Model', title='全樣本風險報酬')
-            fig.update_traces(marker_size=13, textposition='top center')
-            fig.update_xaxes(tickformat='.1%')
-            fig.update_yaxes(tickformat='.1%')
-            chart(fig, key='sensitivity_scatter')
-            images(S, 'sensitivity*.png')
+            field(st.number_input,"income","假設每月收入（NT$）",min_value=0,max_value=10000000,step=1000)
+            field(st.selectbox,"years","預計規劃幾年？",[1,3,5,10,15],format_func=lambda x:f"{x} 年")
         with b:
-            st.caption('樣本內 2008–2019；樣本外 2020–2025。依樣本內夏普比率選擇 M1。')
-            ins = read(O / 'in_sample_performance.csv')
-            outs = read(O / 'out_of_sample_performance.csv')
-            st.subheader('樣本內績效')
-            table(ins)
-            st.subheader('樣本外績效')
-            table(outs)
-            st.subheader('主要策略樣本外比較')
-            table(read(O / 'out_of_sample_comparison.csv'))
-            d = ins[['Unnamed: 0', 'Sharpe_rf_0']].merge(outs[['Unnamed: 0', 'Sharpe_rf_0']], on='Unnamed: 0', suffixes=('_in', '_out'))
-            chart(px.bar(d.rename(columns={'Unnamed: 0': '模型', 'Sharpe_rf_0_in': '樣本內', 'Sharpe_rf_0_out': '樣本外'}), x='模型', y=['樣本內', '樣本外'], barmode='group', title='樣本內外夏普比率', labels={'value': '夏普比率'}, color_discrete_sequence=COLORS), key='oos_sharpe')
-            st.download_button('下載樣本外研究 Excel', (O / 'out_of_sample_results.xlsx').read_bytes(), 'out_of_sample_results.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') if (O / 'out_of_sample_results.xlsx').is_file() else None
-            images(O, 'out_of_sample*.png')
-            st.info('M1 在樣本內排名第一，M3 在樣本外排名第一；這不代表 M3 未來必然較佳，也不能單憑排名變化證明過度擬合。')
-except FileNotFoundError as e:
-    st.error(f'找不到研究檔案：{e.filename}。請將 app_v4.py 放在原專題資料夾。')
-except (ValueError, KeyError, OSError) as e:
-    st.error(f'研究資料讀取或格式錯誤：{e}')
-    st.caption('請確認原始 CSV 欄位與資料夾結構未被修改。')
+            field(st.number_input,"expense","假設每月支出（NT$）",min_value=0,max_value=10000000,step=1000)
+            field(st.selectbox,"goal","財務目標",["了解理財知識","累積存款","教育與進修","未來購屋","長期財務規劃"])
+        income,expense,years,goal=profile()
+        st.subheader("收支試算")
+        a,b=st.columns(2)
+        a.metric("每月收支差額",f"NT$ {income-expense:,.0f}")
+        b.metric(f"{years} 年累積收支差額",f"NT$ {(income-expense)*12*years:,.0f}")
+        if income<expense:
+            st.warning("在此假設中，支出高於收入，累積差額為負。")
+        st.caption("以上假設每月收支不變，不計利息、物價及其他支出；不等於可投資金額。規劃年數也可用來選擇同長度的歷史觀察區間。")
+        next_button(1,"下一步｜了解市場")
+
+    elif s.step==1:
+        st.title("市場現在波動大嗎？")
+        st.write("VIX 反映市場預期波動。數值較高表示預期波動較大，不代表股票一定下跌。")
+        field(st.radio,"mode","選擇觀察方式",["系統自動判斷","手動假設情境"],horizontal=True)
+        if s.mode=="手動假設情境":
+            field(st.selectbox,"level","假設市場狀況",LEVELS)
+        else:
+            if st.button("更新行情"):
+                latest_vix.clear()
+        level,v,source=scenario()
+        if level is None:
+            st.warning(source)
+        else:
+            a,b=st.columns(2)
+            a.metric("市場情境",LEVELS[level])
+            b.metric("VIX",f"{v:.2f}" if v is not None else "手動情境")
+            st.caption(source)
+        st.subheader("三種研究策略")
+        # Explain mechanics, do not prescribe personalized allocations.
+        for c,(k,t) in zip(st.columns(3),[
+             ("A","股票買入後持有，作為比較基準。"),
+             ("B","股票、債券、黃金採固定目標比例。"),
+             ("C","依歷史 VIX 門檻變更目標比例。")]):
+            with c:
+                st.markdown(f"**{NAMES[k]}**")
+                st.write(t)
+        with st.expander("模型怎麼設定？（研究方法）"):
+            st.write("M3 的研究門檻為 15、25、35。不是官方風險分級，也不是個人的風險承受度。")
+            w=pd.DataFrame({"市場情境":LEVELS,"股票 SPY":[80,60,40,20],"債券 IEF":[15,30,40,50],"黃金 GLD":[5,10,20,30]})
+            st.dataframe(w,hide_index=True,width="stretch")
+            st.caption("C 的歷史模型目標百分比。A 為 100% SPY；B 為 60% SPY、30% IEF、10% GLD。皆為固定研究規則。")
+        st.info("手動市場情境只作為概念展示，不會改寫過去的回測結果。")
+        next_button(2,"下一步｜查看歷史結果")
+
+    elif s.step==2:
+        st.title("歷史結果：報酬與風險")
+        nav=csv(R/"portfolio_values.csv",index_col=0,parse_dates=True).sort_index()[list("ABC")]
+        income,expense,years,goal=profile()
+        st.caption(f"問卷設定：{goal}｜規劃 {years} 年")
+        field(st.selectbox,"event","你想比較哪段歷史？",
+              ["與規劃年數相同的歷史區間","完整研究期間","2008 金融海嘯","2020 新冠疫情","2022 升息環境"])
+        z=window(nav,years,s.event)
+        if len(z)<2:
+            st.warning("觀察期間資料不足。")
+            st.stop()
+        m=metrics(z)
+        st.caption(f"實際交易日：{z.index[0].date()} 至 {z.index[-1].date()}｜歷史淨值起點統一為 100")
+        a,b=st.columns(2)
+        for col,k,title in [(a,"累積報酬率","歷史累積報酬最高"),(b,"最大回撤","歷史最大跌幅最小")]:
+            with col:
+                key=m[k].idxmax()
+                st.metric(title,NAMES[key],f"{m.loc[key,k]:.2%}",delta_color="off")
+        st.subheader("三種策略表現")
+        current=format_metrics(m)
+        st.dataframe(current[["累積報酬率","最大回撤"]],width="stretch")
+        st.caption("累積報酬率＝整段歷史的增減百分比；最大回撤＝期間內從高點到低點的最大跌幅。")
+        chart(px.line(z.div(z.iloc[0]).mul(100).rename(columns=NAMES),render_mode="svg",
+                      labels={"index":"日期","value":"歷史淨值","variable":"策略"},
+                      color_discrete_sequence=COLORS),"nav")
+        chart(px.bar(m["最大回撤"].rename(index=NAMES).mul(100),labels={"index":"策略","value":"最大跌幅 (%)"},
+                     color_discrete_sequence=["#BA8447"]).update_layout(showlegend=False),"dd")
+        with st.expander("更多績效指標"):
+            st.dataframe(current,width="stretch")
+            st.caption("年化報酬＝折算年複利報酬；年化波動＝以 252 交易日估計的波動；夏普比率＝以零無風險利率計算的風險調整報酬。")
+        st.subheader("這次研究告訴我們什麼？")
+        st.write(f"在這個區間，{NAMES[m['累積報酬率'].idxmax()]} 的累積報酬最高；{NAMES[m['最大回撤'].idxmax()]} 的最大跌幅最小。")
+        st.write("報酬高與跌幅小未必是同一策略。比較這兩項，才能理解風險與報酬的取捨。")
+        st.caption("上述資料來自既有歷史回測；切換區間只是截取既有淨值並重新定基，不是在新起點重新建倉。不是未來報酬預測，也不使用問卷來推薦資產。")
+        report=f"VIX 理財研究室｜課堂模擬報告\n歷史觀察：{z.index[0].date()} 至 {z.index[-1].date()}\n規劃年數（假設）：{years}\n財務目標（假設）：{goal}\n每月收支差額（假設）：NT$ {income-expense:,}\n\n{current.to_string()}\n\n歷史結果並非預測。所選期間為既有歷史淨值截取。"
+        st.download_button("下載本次研究摘要",report.encode("utf-8-sig"),"VIX研究摘要.txt",key="report")
+        st.download_button("下載本次區間淨值",z.to_csv().encode("utf-8-sig"),"historical_window.csv",key="window")
+        next_button(3,"查看研究資料與交易紀錄")
+
+    else:
+        st.title("研究資料與可重現性")
+        st.write("老師可在這裡檢視原始回測、交易紀錄、敏感度及樣本外分析。")
+        st.subheader("歷史回測與交易紀錄")
+        st.caption("歷史資料：2008-01-02 至 2025-12-31；原始研究假設初始資金 US$10,000、交易費率 0.1%、B/C 每月第一交易日再平衡、前一交易日 VIX 訊號，股息於除息日計入現金。")
+        a,b,c=st.columns(3)
+        with a: download(R/"performance.csv","下載完整績效","perf")
+        with b: download(R/"portfolio_values.csv","下載歷史淨值","nav_dl")
+        with c: download(R/"trading_records.csv","下載交易紀錄","tr_dl")
+        if (R/"trading_records.csv").exists():
+            with st.expander("檢視歷史模擬交易紀錄"):
+                trades=csv(R/"trading_records.csv")
+                k=st.selectbox("篩選研究策略",list("ABC"),format_func=lambda k:NAMES[k],key="trade_filter")
+                t=trades.loc[trades["Strategy"]==k].rename(columns={"Date":"日期","Asset":"標的","Side":"方向","Price":"價格","Quantity":"數量","Fee":"費用","Strategy":"策略"})
+                st.caption(f"歷史模擬紀錄共 {len(t)} 筆，非真實交易。")
+                st.dataframe(t[["日期","標的","方向","價格","數量","費用"]],hide_index=True,width="stretch")
+        with st.expander("敏感度分析｜五組 VIX 門檻"):
+            p=R/"sensitivity_analysis"/"sensitivity_performance.csv"
+            st.dataframe(csv(p),hide_index=True,width="stretch")
+            download(p,"下載敏感度原始表格","sens")
+            st.write("藉由不同門檻比較模型表現；不以單一最佳數字代表未來。")
+        with st.expander("樣本外驗證｜不同時期"):
+            p=BASE/"out_of_sample_results"
+            st.write("樣本內：2008–2019；樣本外：2020–2025。樣本內 M1 夏普比率最高，樣本外為 M3；排名變化不等同於證明過度擬合。")
+            for i,n in enumerate(["in_sample_performance.csv","out_of_sample_performance.csv","out_of_sample_comparison.csv"]):
+                st.markdown("**"+["樣本內","樣本外","主要策略樣本外比較"][i]+"**")
+                st.dataframe(csv(p/n),hide_index=True,width="stretch")
+                download(p/n,"下載 CSV",f"out_{i}")
+        with st.expander("如何重現回測？"):
+            st.write("以固定原始 CSV 執行 backtest.py，再執行 crisis_analysis.py、sensitivity_analysis.py、out_of_sample.py，不需要重新下載行情。")
+            for i,p in enumerate([BASE/"data"/"raw_historical_data.csv",BASE/"backtest.py",BASE/"crisis_analysis.py",BASE/"sensitivity_analysis.py",BASE/"out_of_sample.py"]):
+                download(p,p.name,f"src_{i}")
+            raw=BASE/"data"/"raw_historical_data.csv"
+            if raw.exists():
+                st.code("SHA-256: "+hashlib.sha256(raw.read_bytes()).hexdigest())
+            st.caption("資料來源：原專題保存之 Yahoo Finance 歷史資料。原始資料與程式均不受問卷影響。")
+        next_button(0,"返回首頁｜重新查看問卷")
+except (FileNotFoundError,KeyError,ValueError,OSError) as e:
+    st.error(f"研究資料無法讀取：{e}")
+    st.caption("請保留原始 results、out_of_sample_results 與 data 資料夾。")
 st.divider()
-st.caption('V4.2 · Academic research · 歷史績效不代表未來結果')
+st.caption("V5 · 課堂研究與金融教育用途 · 歷史績效不代表未來")
